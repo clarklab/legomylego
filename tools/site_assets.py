@@ -14,7 +14,8 @@ Writes inside site/:
   assets/media.json                                    content hashes + sizes (cache busting)
   m/<slug>/index.html                                  per-model page with its own meta tags
   sitemap.xml
-and stamps ?v=<hash> onto image/icon URLs in index.html, model.html and 404.html.
+and stamps ?v=<hash> onto image/icon URLs in index.html, model.html, 404.html and the other
+hand-written pages (videos/, quick/, instructions/).
 
 Uses Pillow and resvg-py. It is safe to re-run; stale generated pages and images for models that
 are no longer in models.json are removed.
@@ -546,6 +547,8 @@ def main() -> int:
     quick_index = SITE / "quick" / "index.html"
     if quick_index.exists():
         extra.append((f"{ORIGIN}/quick/", day(quick_index)))
+    if (SITE / "instructions" / "index.html").exists():    # the booklet downloads (a QR points here)
+        extra.append((f"{ORIGIN}/instructions/", day(SITE / "instructions" / "index.html")))
     for item in quick["models"]:
         page = SITE / "quick" / item["slug"] / "index.html"
         if page.exists():
@@ -559,7 +562,8 @@ def main() -> int:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
 
-    for name in ("index.html", "model.html", "quick-model.html", "404.html", "videos/index.html", "quick/index.html"):
+    for name in ("index.html", "model.html", "quick-model.html", "404.html", "videos/index.html", "quick/index.html",
+                 "instructions/index.html"):
         p = SITE / name
         if p.exists():
             write_if_changed(p, stamp(p.read_text()))
