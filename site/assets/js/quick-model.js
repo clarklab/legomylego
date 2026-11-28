@@ -312,7 +312,9 @@ async function loadViewer() {
   state.byStep = Array.from({ length: state.data.steps.length }, () => []);
   mod.computeAppear(state.data).forEach((step, index) => state.byStep[step]?.push(index));
   renderStepParts();
-  if (!mod.hasWebGL2()) { viewerFallback('This browser cannot display the 3D model. Follow the written steps or open the instructions PDF, when available.'); return; }
+  const gl = mod.webglStatus();
+  if (gl === 'blocked') { viewerFallback('Your browser has turned 3D off for this site after the view crashed. Close the browser completely (on a phone, swipe it away from your recent apps), open it again and reload. The written steps and the PDF work meanwhile.'); return; }
+  if (gl !== 'ok') { viewerFallback('This browser cannot display the 3D model. Follow the written steps or open the instructions PDF, when available.'); return; }
   const host = $('#qd-viewer');
   host.addEventListener('viewer-error', () => viewerFallback('The 3D view was interrupted. Reload the page to try again; your instructions remain available.'));
   try {

@@ -58,15 +58,71 @@ const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) 
 const easeOut = (t) => 1 - Math.pow(1 - t, 3);
 const lerp = (a, b, t) => a + (b - a) * t;
 
-export function hasWebGL2() {
-  try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    // give the test context back at once: phones allow only a few, and the viewer needs one
-    gl?.getExtension('WEBGL_lose_context')?.loseContext();
-    return !!gl;
-  } catch (e) {
-    return false;
+// The floor shadow is painted, not rendered: each part's outline, cast along the key light onto
+// the floor, filled on a 2-D canvas, blurred, and laid on the floor as a texture. A shadow map
+// would need a depth texture drawn every time the build changes, and some phone GPUs lose the
+// whole WebGL context doing that (the Pixel 10's PowerVR, through Chrome's ANGLE: after a few
+// losses Chrome blocks 3D for the site until it is restarted). The parts never shadow each
+// other here, only the floor, so the painted one is the same picture on every device.
+const SHADOW_PX = 512;                 // the shadow canvas, across
+const SHADOW_OPACITY = 0.2;            // how dark full shadow is (three.js's ShadowMaterial's was 0.2)
+const SHADOW_SOFT = 0.009;             // the blur, as a share of the model's size (as soft as the old shadow map's)
+// directions spread over the sphere: a part's extreme points along them stand for its shape
+const SHADOW_DIRS = (() => {
+  const n = 96, out = new Float32Array(n * 3), golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < n; i++) {
+    const y = 1 - (2 * i + 1) / n, r = Math.sqrt(1 - y * y), a = golden * i;
+    out.set([Math.cos(a) * r, y, Math.sin(a) * r], i * 3);
   }
+  return out;
+})();
+
+/** The convex outline (anticlockwise, [x0, y0, x1, y1, ...]) of 2-D points [x0, y0, ...]. */
+function hull2d(pts) {
+  const n = pts.length / 2, idx = Array.from({ length: n }, (_, i) => i);
+  idx.sort((a, b) => pts[2 * a] - pts[2 * b] || pts[2 * a + 1] - pts[2 * b + 1]);
+  const cross = (o, a, b) => (pts[2 * a] - pts[2 * o]) * (pts[2 * b + 1] - pts[2 * o + 1]) - (pts[2 * a + 1] - pts[2 * o + 1]) * (pts[2 * b] - pts[2 * o]);
+  const lower = [], upper = [];
+  for (const i of idx) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], i) <= 0) lower.pop();
+    lower.push(i);
+  }
+  for (let k = n - 1; k >= 0; k--) {
+    const i = idx[k];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], i) <= 0) upper.pop();
+    upper.push(i);
+  }
+  const ring = lower.slice(0, -1).concat(upper.slice(0, -1));
+  return Float32Array.from(ring.flatMap((i) => [pts[2 * i], pts[2 * i + 1]]));
+}
+
+// A context lost while the view is on screen is a crash; remembered, so that if the browser
+// then refuses 3D the page can say why and what brings it back.
+const LOST_KEY = 'bricks:viewer-lost';
+const LOST_FOR = 30 * 24 * 3600 * 1000;
+
+function lostLately() {
+  try { return Date.now() - Number(localStorage.getItem(LOST_KEY) || 0) < LOST_FOR; } catch (e) { return false; }
+}
+
+/** 'ok'; 'blocked' when the browser refuses 3D after the view crashed (a restart brings it
+ * back); 'none' when it has no WebGL 2 at all. */
+export function webglStatus() {
+  const canvas = document.createElement('canvas');
+  let why = '';
+  canvas.addEventListener('webglcontextcreationerror', (e) => { why = e.statusMessage || ''; });
+  let gl = null;
+  try { gl = canvas.getContext('webgl2'); } catch (e) { gl = null; }
+  if (gl) {
+    // give the test context back at once: phones allow only a few, and the viewer needs one
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return 'ok';
+  }
+  return /block/i.test(why) || lostLately() ? 'blocked' : 'none';
+}
+
+export function hasWebGL2() {
+  return webglStatus() === 'ok';
 }
 
 // The new-piece outline (see _renderOutline): a full-screen pass's vertex shader, the distance
@@ -199,9 +255,7 @@ export class ModelViewer {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.mobile ? 1.5 : this.lowPower ? 1.6 : 2));
     renderer.toneMapping = THREE.NeutralToneMapping;      // colour-true, made for product views
     renderer.toneMappingExposure = 1.0;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = this.mobile ? THREE.PCFShadowMap : THREE.VSMShadowMap;
-    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.enabled = false;                   // (the floor shadow is painted: _paintShadow)
     if (this.lowPower) renderer.transmissionResolutionScale = 0.6;
     renderer.domElement.setAttribute('aria-label', '3D model viewer. Drag to orbit, scroll or pinch to zoom.');
     renderer.domElement.setAttribute('role', 'img');
@@ -220,11 +274,6 @@ export class ModelViewer {
     this.refreshBackground();
 
     this.key = new THREE.DirectionalLight(0xffffff, 1.3);
-    this.key.castShadow = true;
-    this.key.shadow.mapSize.set(this.lowPower ? 1024 : 2048, this.lowPower ? 1024 : 2048);
-    this.key.shadow.radius = this.mobile ? 3 : 10;
-    this.key.shadow.blurSamples = 16;
-    this.key.shadow.bias = -0.0005;
     this.scene.add(this.key, this.key.target);
 
     // Ambient occlusion (GTAO) darkens the seams between bricks and the crevices, which is most
@@ -280,6 +329,10 @@ export class ModelViewer {
     renderer.domElement.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.lost = true;
+      // (a tab in the background gives its context up on purpose: only a loss on screen is a crash)
+      if (!document.hidden) {
+        try { localStorage.setItem(LOST_KEY, String(Date.now())); } catch (err) { /* private mode */ }
+      }
       if (this._raf) cancelAnimationFrame(this._raf);
       this._raf = 0;
       clearTimeout(this._lostTimer);
@@ -293,7 +346,7 @@ export class ModelViewer {
       this.envRT = null;                         // (its GL objects went with the old context)
       this._makeEnvironment();                   // (a render target's pixels do not come back)
       this.bgTex.needsUpdate = true;
-      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowDirty = true;                   // (its texture is uploaded again when painted)
       this._last = 0;
       this.requestRender();
     });
@@ -445,21 +498,25 @@ export class ModelViewer {
     const kd = new THREE.Vector3(Math.sin(front + 40 * DEG) * Math.cos(55 * DEG), Math.sin(55 * DEG), Math.cos(front + 40 * DEG) * Math.cos(55 * DEG));
     this.key.position.copy(center).addScaledVector(kd, s * 3);
     this.key.target.position.copy(center);
-    const sc = this.key.shadow.camera;
-    sc.left = sc.bottom = -s * 0.9;
-    sc.right = sc.top = s * 0.9;
-    sc.near = s * 0.5;
-    sc.far = s * 6;
-    sc.updateProjectionMatrix();
-    this.key.shadow.normalBias = s * 0.002;
 
-    // ground that only shows the shadow
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(s * 8, s * 8), new THREE.ShadowMaterial({ opacity: 0.2, transparent: true, depthWrite: false }));
-    ground.rotation.x = -Math.PI / 2;
+    // the floor: a square round the model, as far out as the key light throws the shadow of its
+    // top, carrying only the painted shadow (_paintShadow)
+    const reach = (size.y * Math.hypot(kd.x, kd.z)) / kd.y;
+    const span = Math.max(size.x, size.z) + 2 * reach + s * 0.2;
+    const canvas = document.createElement('canvas'), mask = document.createElement('canvas');
+    canvas.width = canvas.height = mask.width = mask.height = SHADOW_PX;
+    const tex = new THREE.CanvasTexture(canvas);
+    this.floorShadow = {
+      canvas, mask, tex, span, x0: center.x - span / 2, z0: center.z - span / 2,
+      light: kd.clone().negate(),                // the way the light travels
+      y0: bounds.min.y,                          // the floor the parts' outlines are cast on
+    };
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(span, span), new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: tex, transparent: true, opacity: SHADOW_OPACITY, depthWrite: false }));
+    ground.rotation.x = -Math.PI / 2;            // (the canvas's top row lies at the floor's -z edge)
     ground.position.set(center.x, bounds.min.y - s * 0.0005, center.z);
-    ground.receiveShadow = true;
     this.ground = ground;
     this.scene.add(ground);
+    this.shadowDirty = true;
 
     // point lights (always present, intensity 0 while off, so shaders never recompile on toggle)
     this.points = [];
@@ -652,7 +709,7 @@ export class ModelViewer {
     this._applyGlow();
     this._refreshSelection();
     this._refreshOutline();
-    this.renderer.shadowMap.needsUpdate = true;
+    this.shadowDirty = true;
   }
 
   _writePiece(pi, M = new THREE.Matrix4()) {
@@ -672,13 +729,13 @@ export class ModelViewer {
     if (!this.dirty.size) return;
     for (const b of this.dirty) b.mesh.instanceMatrix.needsUpdate = true;
     this.dirty.clear();
-    this.renderer.shadowMap.needsUpdate = true;
+    this.shadowDirty = true;
     if (this.selected != null) this._refreshSelection();
   }
 
   _applyCounts() {
     for (const b of this.batches) b.mesh.count = upperBound(b.appears, this.step);
-    this.renderer.shadowMap.needsUpdate = true;
+    this.shadowDirty = true;
   }
 
   // ---------- public controls ----------
@@ -719,6 +776,94 @@ export class ModelViewer {
     this.requestRender();
   }
 
+  // ---------- floor shadow ----------
+
+  /** A geometry's extreme points along SHADOW_DIRS: few, and their outline from any side is the
+   * part's (near enough: a stud's round edge is kept to a dozen-odd points). */
+  _shadowPoints(geom) {
+    if (geom.userData.shadowPts) return geom.userData.shadowPts;
+    const pos = geom.attributes.position, D = SHADOW_DIRS, nd = D.length / 3;
+    const best = new Float64Array(nd).fill(-Infinity), at = new Int32Array(nd);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      for (let d = 0, k = 0; d < nd; d++, k += 3) {
+        const v = x * D[k] + y * D[k + 1] + z * D[k + 2];
+        if (v > best[d]) { best[d] = v; at[d] = i; }
+      }
+    }
+    const keep = [...new Set(at)];
+    const pts = new Float32Array(keep.length * 3);
+    keep.forEach((i, j) => { pts[3 * j] = pos.getX(i); pts[3 * j + 1] = pos.getY(i); pts[3 * j + 2] = pos.getZ(i); });
+    return (geom.userData.shadowPts = pts);
+  }
+
+  /** A part's shadow on the floor at y0 (x, z outline), as it stands: kept for parts that
+   * never move, worked out again for a mechanism's. */
+  _pieceShadow(pi, M) {
+    const p = this.pieces[pi], fs = this.floorShadow;
+    const g = this.nodeInfo[p.node].group;
+    const moving = !!(g && this.poseMats?.[g]);
+    if (!moving && p.shadow) return p.shadow;
+    M.copy(p.rest);
+    if (moving) M.premultiply(this.poseMats[g]);
+    const pts = this._shadowPoints(p.geom), e = M.elements, L = fs.light;
+    const flat = new Float32Array((pts.length / 3) * 2);
+    for (let i = 0, j = 0; i < pts.length; i += 3, j += 2) {
+      const x = pts[i], y = pts[i + 1], z = pts[i + 2];
+      const wy = e[1] * x + e[5] * y + e[9] * z + e[13];
+      const t = (fs.y0 - wy) / L.y;
+      flat[j] = e[0] * x + e[4] * y + e[8] * z + e[12] + L.x * t;
+      flat[j + 1] = e[2] * x + e[6] * y + e[10] * z + e[14] + L.z * t;
+    }
+    const poly = hull2d(flat);
+    if (!moving) p.shadow = poly;
+    return poly;
+  }
+
+  /** Paint the floor's shadow for what stands now: every opaque part's outline filled on the
+   * mask, then the mask blurred onto the floor's texture. Only when something moved. */
+  _paintShadow() {
+    this.shadowDirty = false;
+    const fs = this.floorShadow;
+    if (!fs || !this.batches.length) return;
+    const N = SHADOW_PX, k = N / fs.span, L = fs.light;
+    const lift = this.ground.position.y - fs.y0;   // (the floor follows the build down: _moveGround)
+    const m = fs.mask.getContext('2d');
+    m.setTransform(1, 0, 0, 1, 0, 0);
+    m.clearRect(0, 0, N, N);
+    m.setTransform(k, 0, 0, k, -fs.x0 * k, -fs.z0 * k);   // floor x, z -> pixels
+    m.beginPath();
+    const M = new THREE.Matrix4();
+    for (const b of this.batches) {
+      if (!b.mesh.castShadow) continue;           // (see-through parts cast none)
+      for (let idx = 0; idx < b.mesh.count; idx++) {
+        const pi = b.pieces[idx], poly = this._pieceShadow(pi, M);
+        if (poly.length < 6) continue;
+        // a part dropping in, and a lower floor, move its shadow along the light
+        const t = (lift - (this.drops.get(pi) || 0)) / L.y, ox = L.x * t, oz = L.z * t;
+        m.moveTo(poly[0] + ox, poly[1] + oz);
+        for (let i = 2; i < poly.length; i += 2) m.lineTo(poly[i] + ox, poly[i + 1] + oz);
+        m.closePath();
+      }
+    }
+    m.fillStyle = '#fff';
+    m.fill('nonzero');
+    // blurred: the mask drawn off the canvas, its blurred shadow on it (canvas filters are not
+    // in every browser; shadows are)
+    const c = fs.canvas.getContext('2d');
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.shadowColor = 'transparent';
+    c.fillStyle = '#000';
+    c.fillRect(0, 0, N, N);
+    c.shadowColor = '#fff';
+    c.shadowBlur = Math.max(1, SHADOW_SOFT * this.modelSize * k);
+    c.shadowOffsetX = N;
+    c.drawImage(fs.mask, -N, 0);
+    c.shadowBlur = 0;
+    c.shadowOffsetX = 0;
+    fs.tex.needsUpdate = true;
+  }
+
   _moveGround(animate) {
     if (!this.ground) return;
     const y = this.stepMinY?.[this.step];
@@ -728,7 +873,7 @@ export class ModelViewer {
     if (this._groundTween) this.tweens.delete(this._groundTween);
     if (!animate) {
       this.ground.position.y = to;
-      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowDirty = true;
       return;
     }
     const start = performance.now();
@@ -736,7 +881,7 @@ export class ModelViewer {
       update: (now) => {
         const t = Math.min(1, (now - start) / 380);
         this.ground.position.y = lerp(from, to, easeInOut(t));
-        this.renderer.shadowMap.needsUpdate = true;
+        this.shadowDirty = true;
         return t < 1;
       },
     };
@@ -817,7 +962,7 @@ export class ModelViewer {
     const k = this.lightMix || 0;
     this.scene.environmentIntensity = lerp(1, 0.16, k);
     this.key.intensity = lerp(1.3, 0.12, k);
-    if (this.ground) this.ground.material.opacity = lerp(0.2, 0.08, k);
+    if (this.ground) this.ground.material.opacity = lerp(SHADOW_OPACITY, 0.08, k);
     for (const { light, sprite } of this.points || []) {
       light.intensity = light.userData.full * k;
       sprite.material.opacity = 0.9 * k;
@@ -1096,11 +1241,10 @@ export class ModelViewer {
     u.R.value = Math.min(MAX_R - 1, Math.ceil(u.W.value + u.E.value + 1));
 
     const background = this.scene.background, autoClear = r.autoClear, target = r.getRenderTarget();
-    const clearAlpha = r.getClearAlpha(), shadows = r.shadowMap.needsUpdate;
+    const clearAlpha = r.getClearAlpha();
     r.getClearColor(o.clear);
     this.scene.background = null;
     r.autoClear = false;
-    r.shadowMap.needsUpdate = false;
     r.setClearColor(0x000000, 0);
     // 1. the mask: the parts already there, depth only; then the new ones, each its own grey
     r.setRenderTarget(o.mask);
@@ -1124,7 +1268,6 @@ export class ModelViewer {
     r.setRenderTarget(target);
     this.scene.background = background;
     r.autoClear = autoClear;
-    r.shadowMap.needsUpdate = shadows;
     r.setClearColor(o.clear, clearAlpha);
   }
 
@@ -1148,6 +1291,7 @@ export class ModelViewer {
     if (this.controls.autoRotate) active = true;
     this._flush();
     if (this.lost) return;
+    if (this.shadowDirty) this._paintShadow();
     if (this.aoOn && this.composer) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
     if (this.highlight && this.outline.meshes.length) this._renderOutline();

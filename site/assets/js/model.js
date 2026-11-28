@@ -762,7 +762,9 @@ async function initViewer(d) {
     console.warn(e);
     return fail('The 3D viewer could not start in this browser. Here is a render instead.');
   }
-  if (!mod.hasWebGL2()) return fail('Your browser does not support WebGL 2, so here is a render instead of the 3D view.');
+  const gl = mod.webglStatus();
+  if (gl === 'blocked') return fail('Your browser has turned 3D off for this site after the view crashed. Close the browser completely (on a phone, swipe it away from your recent apps), open it again and reload. Here is a render meanwhile.');
+  if (gl !== 'ok') return fail('Your browser does not support WebGL 2, so here is a render instead of the 3D view.');
   state.appear = mod.computeAppear(d);
   state.byStep = stepNodes(d, state.appear);
   setupDock(d);
