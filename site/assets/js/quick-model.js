@@ -1,5 +1,5 @@
 // A compact instruction page for Quick Bricks. Uses existing exports and media only.
-import { initSite, $, $$, esc, fmtInt, getJSON, humanize } from './site.js';
+import { initSite, $, $$, esc, fmtInt, getJSON, humanize, stepPieces } from './site.js';
 import { icon } from './icons.js';
 
 initSite();
@@ -220,19 +220,11 @@ function renderInventory() {
 function renderStepParts() {
   const container = $('#qd-step-parts');
   if (state.complete || !state.byStep) { container.hidden = true; return; }
-  const nodes = state.byStep[state.step] || [];
-  const groups = new Map();
-  nodes.forEach((index) => {
-    const node = state.data.nodes[index];
-    const color = colorFor(index);
-    const key = `${node.part}|${color.name}`;
-    const item = groups.get(key) || { name: node.name, part: node.part, color, quantity: 0 };
-    item.quantity++;
-    groups.set(key, item);
-  });
-  container.hidden = !groups.size;
-  $('#qd-parts-title').textContent = `Add ${fmtInt(nodes.length)} ${nodes.length === 1 ? 'piece' : 'pieces'}`;
-  $('#qd-parts-list').innerHTML = [...groups.values()].map(pieceMarkup).join('');
+  const pieces = stepPieces(state.data, state.byStep[state.step] || [], colorFor);
+  const total = pieces.reduce((sum, piece) => sum + piece.quantity, 0);
+  container.hidden = !total;
+  $('#qd-parts-title').textContent = `Add ${fmtInt(total)} ${total === 1 ? 'piece' : 'pieces'}`;
+  $('#qd-parts-list').innerHTML = pieces.map(pieceMarkup).join('');
 }
 
 function showStep(index, complete = false) {

@@ -141,8 +141,10 @@ def model_json(engine, proj, model, placed, *, files: dict, variants: list[tuple
     nodes = []
     for p in placed:
         nodes.append({"part": part_id(p.part), "name": engine.catalog.part_name(p.part),
-                      "join": p.build_order, "sub": p.owner, "local_step": p.local_step,
+                      "join": p.build_order, "sub": p.stage[0], "local_step": p.stage[1],
                       "group": model.group_of(p)})
+        if p.kit is not None:                      # bought assembled: one thing to pick up
+            nodes[-1]["kit"] = {"id": p.kit, "name": p.buy.name}
     dims = _dims_mm(engine, placed)
     mech = None
     if model.pose is not None:

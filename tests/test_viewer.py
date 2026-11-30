@@ -3,8 +3,9 @@ import json
 import trimesh
 
 from brickkit import paths
+from brickkit.model.builder import Model
 from brickkit.project import Project
-from brickkit.viewer_export import export_model
+from brickkit.viewer_export import export_model, model_json
 
 
 def test_viewer_export(engine, tmp_path):
@@ -45,3 +46,31 @@ def test_viewer_export_companions(engine, tmp_path):
     assert c["price"]["pick_a_brick"] == 1.5
     assert c["files"] == {"pick_a_brick_csv": "companions/_mini/pick_a_brick.csv"}
     assert (dst / c["files"]["pick_a_brick_csv"]).exists()
+
+
+def test_bought_kits_come_in_on_their_own_steps(engine):
+    """A minifigure's legs and torso are bought assembled: kits, with no steps of their own.
+    Their pieces name the figure's step they go on, or the viewer shows the step empty and
+    drops the legs and torso in with the whole figure, steps later."""
+    m = Model("Fig", "fig", {}, engine.catalog)
+    m.main.place("3958", "Dark Bluish Gray")
+    m.main.step("The figure")
+    m.minifig("ned", (0, 0, 10), head="3626cpr0754", torso="973c01h01pr9741",
+              legs=("970c05", "Dark Blue"))
+    placed = m.flatten()
+    d = model_json(engine, Project("_sample", paths.MODELS_DIR), m, placed, files={},
+                   variants=[("default", "Standard", m)])
+    captions = {(s["submodel"], s["local_step"]): s["caption"] for s in d["steps"]}
+    assert all((n["sub"], n["local_step"]) in captions for n in d["nodes"])
+    came = [(p.owner, captions[n["sub"], n["local_step"]]) for p, n in zip(placed, d["nodes"])]
+    assert came.count(("ned_legs", "Legs")) == 3       # hips and two legs
+    assert came.count(("ned_torso", "Torso")) == 5     # torso, arms and hands
+    kits = {}                                          # ... each one thing to pick up
+    for n in d["nodes"]:
+        if "kit" in n:
+            kits.setdefault(n["kit"]["id"], []).append(n)
+    names = {g[0]["kit"]["name"]: len(g) for g in kits.values()}
+    assert sorted(names.values()) == [3, 5] and all(names)
+    assert {r["name"] for r in d["variants"][0]["bom"]} >= set(names)   # as on the parts list
+    assert {p.build_order for p in placed if p.owner.startswith("ned")} == {
+        n["join"] for p, n in zip(placed, d["nodes"]) if p.owner.startswith("ned")}

@@ -84,6 +84,25 @@ export class Media {
   }
 }
 
+// The pieces a step adds, as they are picked up: one entry per piece and colour with its count.
+// A kit (a minifigure's torso with its arms and hands) comes assembled, so it counts once.
+export function stepPieces(data, indices, colorOf) {
+  const groups = new Map(), kits = new Set();
+  for (const index of indices) {
+    const node = data.nodes[index];
+    if (node.kit) {
+      if (kits.has(node.kit.id)) continue;
+      kits.add(node.kit.id);
+    }
+    const color = colorOf(index), name = node.kit?.name || node.name || node.part;
+    const key = `${node.kit ? name : node.part}|${color.name}`;
+    const g = groups.get(key) || { name, part: node.part, color, quantity: 0 };
+    g.quantity++;
+    groups.set(key, g);
+  }
+  return [...groups.values()];
+}
+
 export const CHECK_INFO = {
   real_elements: ['Real elements', 'Every part exists as a real LEGO element in that colour', 'tag'],
   connections: ['Connections', 'Every stud, pin and axle joint is found and counted', 'link'],

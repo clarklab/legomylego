@@ -47,6 +47,8 @@ class PlacedPart:
     buy: object = None       # what it is bought as (a minifig Component), if not itself
     buy_lead: bool = False   # the one part of a bought kit that counts it on the parts lists
     kit: int | None = None   # which bought kit (one per use of a kit sub-assembly) it is in
+    stage: tuple = ()        # the (submodel, step) of the instructions it goes on in: its own,
+                             # or for a piece of a kit, which has none, the step the kit goes on
 
     @property
     def tag_path(self) -> str:
@@ -290,13 +292,13 @@ class Model:
         out: list[PlacedPart] = []
         kits = [0]
 
-        def walk(sub: Submodel, W, path, tags, top, kit):
+        def walk(sub: Submodel, W, path, tags, top, kit, stage):
             for it in sub.items:
                 t = tags + ((it.tag,) if it.tag else ())
                 bo = top if top is not None else order[(sub.name, it.step)]
                 if isinstance(it, Placement):
                     p = PlacedPart(len(out), it.part, it.color, W @ it.M, path + (sub.name,), t,
-                                   sub.name, it.step, bo)
+                                   sub.name, it.step, bo, stage=stage or (sub.name, it.step))
                     if kit is not None:              # a piece of a bought kit
                         p.buy, p.kit = kit[0], kit[1]
                         p.buy_lead = not kit[2]
@@ -305,13 +307,13 @@ class Model:
                         p.buy, p.buy_lead = it.buy, True
                     out.append(p)
                 else:
-                    inner = kit
+                    inner, at = kit, stage
                     if it.sub.kit is not None and kit is None:
                         kits[0] += 1
-                        inner = [it.sub.kit, kits[0], False]
-                    walk(it.sub, W @ it.M, path + (sub.name,), t, bo, inner)
+                        inner, at = [it.sub.kit, kits[0], False], (sub.name, it.step)
+                    walk(it.sub, W @ it.M, path + (sub.name,), t, bo, inner, at)
 
-        walk(self.main, np.eye(4), (), (), None, None)
+        walk(self.main, np.eye(4), (), (), None, None, None)
         if pose:
             for p in out:
                 g = self.group_of(p)
