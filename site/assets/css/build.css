@@ -1,0 +1,53 @@
+/* The builder (/instructions/<slug>/): one model's steps, full screen, for a phone propped up
+   beside the pieces. The 3D view on top, the step underneath, the buttons at the thumb. */
+html, body { height: 100%; }
+body.build { min-height: 0; overflow: hidden; overscroll-behavior: none; }
+.b-app { position: fixed; inset: 0; display: flex; flex-direction: column; height: 100vh; height: 100dvh; max-width: 760px; margin-inline: auto; }
+
+/* top: back, the model's name */
+.b-top { flex: none; display: flex; align-items: center; gap: 6px; padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px max(6px, env(safe-area-inset-left)); }
+.b-back { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: 50%; color: var(--ink); text-decoration: none; }
+.b-back:hover { background: var(--surface-2); }
+.b-back .icon { width: 24px; height: 24px; }
+.b-title { min-width: 0; font-size: 16px; font-weight: 600; letter-spacing: -.02em; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* the 3D view */
+.b-view { position: relative; flex: 1 1 auto; min-height: 160px; overflow: hidden; isolation: isolate; margin-inline: max(10px, env(safe-area-inset-left)); border-radius: var(--radius-lg); background: linear-gradient(var(--stage-a), var(--stage-b)); }
+.b-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+.b-reset { position: absolute; top: 10px; right: 10px; z-index: 2; background: var(--glass); }
+.b-loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; color: var(--muted); text-align: center; font-size: 15px; line-height: 1.5; }
+.b-loading .icon { width: 30px; height: 30px; color: var(--yellow-deep); }
+.b-loading a { color: var(--ink); font-weight: 600; }
+.b-tip { position: absolute; left: 50%; bottom: 10px; z-index: 2; max-width: calc(100% - 20px); transform: translateX(-50%); padding: 6px 12px; border-radius: 999px; background: var(--glass); color: var(--ink); font-size: 13px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; box-shadow: var(--shadow-sm); }
+
+/* the step */
+.b-panel { flex: none; display: flex; flex-direction: column; max-height: 48%; padding: 14px max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+.b-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.b-label { font-family: var(--font-mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.b-caption { margin-top: 4px; font-size: 22px; letter-spacing: -.035em; line-height: 1.2; }
+.b-note { margin-top: 4px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+.b-parts { list-style: none; margin: 12px 0 2px; padding: 0; display: grid; gap: 8px; }
+.b-part { display: grid; grid-template-columns: 16px 34px 1fr; align-items: start; gap: 8px; font-size: 15px; line-height: 1.35; }
+.b-swatch { width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; background: var(--c, #999); box-shadow: inset 0 0 0 1px #0002; }
+.b-qty { font-weight: 650; font-variant-numeric: tabular-nums; }
+.b-part small { display: block; color: var(--muted); font-size: 13px; }
+
+/* the buttons */
+.b-controls { flex: none; display: grid; grid-template-columns: 1fr auto 1.4fr; gap: 8px; margin-top: 12px; }
+.b-btn { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 52px; padding: 8px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); color: var(--ink); font-size: 16px; font-weight: 600; -webkit-tap-highlight-color: transparent; }
+.b-btn .icon { width: 20px; height: 20px; }
+.b-btn:disabled { opacity: .35; }
+.b-btn:not(:disabled):active { transform: scale(.97); }
+.b-next { border-color: var(--yellow); background: var(--yellow); color: var(--black); }
+.b-jump { min-height: 52px; padding: 8px 10px; border: 0; border-radius: 10px; background: var(--surface-2); color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
+.b-progress { flex: none; height: 4px; margin-top: 12px; border-radius: 2px; overflow: hidden; background: var(--line); }
+.b-progress span { display: block; height: 100%; width: var(--p, 0%); background: var(--yellow-deep); transition: width .25s; }
+
+/* wide screens: the step beside the view */
+@media (min-width: 760px) and (min-aspect-ratio: 1/1) {
+  .b-app { max-width: none; display: grid; grid-template-columns: 1fr 380px; grid-template-rows: auto 1fr; }
+  .b-top { grid-column: 1 / -1; }
+  .b-view { margin: 0 0 16px 16px; }
+  .b-panel { max-height: none; min-height: 0; padding-top: 4px; }
+  .b-body { flex: 1; }
+}

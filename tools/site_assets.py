@@ -15,7 +15,7 @@ Writes inside site/:
   m/<slug>/index.html                                  per-model page with its own meta tags
   sitemap.xml
 and stamps ?v=<hash> onto image/icon URLs in index.html, model.html, 404.html and the other
-hand-written pages (videos/, quick/, instructions/).
+hand-written pages (videos/, quick/, instructions/ and its builders).
 
 Uses Pillow and resvg-py. It is safe to re-run; stale generated pages and images for models that
 are no longer in models.json are removed.
@@ -567,7 +567,7 @@ def main() -> int:
         p = SITE / name
         if p.exists():
             write_if_changed(p, stamp(p.read_text()))
-    for page in (SITE / "quick").glob("*/index.html"):
+    for page in [*(SITE / "quick").glob("*/index.html"), *(SITE / "instructions").glob("*/index.html")]:
         write_if_changed(page, stamp(page.read_text()))
     print(f"site assets written for {len(slugs)} model(s)")
     return 0
